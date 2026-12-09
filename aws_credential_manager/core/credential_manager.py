@@ -41,7 +41,9 @@ class CredentialManager:
             print(f"     1Password: {profile_name}")
             print()
 
-    def import_credentials(self, profile_name: str | None = None, dry_run: bool = False) -> bool:        
+    def import_credentials(
+        self, profile_name: str | None = None, dry_run: bool = False
+    ) -> bool:
         """Import AWS access keys from credentials file to 1Password items."""
         profiles = self.config.get_aws_profiles()
 
@@ -57,7 +59,7 @@ class CredentialManager:
             print("✗ No profiles to import")
             return False
 
-        print(f"Importing AWS credentials for {len(target_profiles)} profiles to 1Password...")        
+        print(f"Importing AWS credentials for {len(target_profiles)} profiles to 1Password...")
 
         success_count = 0
         for profile in target_profiles:
@@ -73,7 +75,7 @@ class CredentialManager:
                 continue
 
             try:
-                item_title = self.get_item_title(pname)
+                item_title = self.passwords.get_item_title(pname)
                 item_data = self.op.get_item(item_title)
                 if not item_data:
                     print(f"✗ 1Password item not found: {item_title}")
@@ -98,7 +100,10 @@ class CredentialManager:
                                   })
 
                 action = "Updated" if (has_access_key or has_secret_key) else "Added"
-                print(f"✓ {action} AWS credentials in 1Password: {pname} - item title: {item_title}")
+                print(
+                    f"✓ {action} AWS credentials in 1Password: {pname} - "
+                    f"item title: {item_title}"
+                )
                 success_count += 1
 
             except Exception as e:
@@ -115,8 +120,13 @@ class CredentialManager:
         operation: str,
         excluded_profiles: list[str] | None = None,
         dry_run: bool = False,
+        included_profiles: list[str] | None = None,
     ) -> bool:
-        """Run password and/or access-key maintenance for selected profiles."""
+        """Run maintenance in config order, selecting profiles before exclusions.
+
+        None selects all profiles; an explicit empty selection runs nothing.
+        Unknown names abort the batch before any credential changes.
+        """
         valid_operations = {"password", "access-key", "both"}
         if operation not in valid_operations:
             print(
@@ -127,6 +137,14 @@ class CredentialManager:
 
         profiles = self.config.get_aws_profiles()
         profile_names = [profile["name"] for profile in profiles]
+        included = None if included_profiles is None else set(included_profiles)
+        unknown_inclusions = [
+            name for name in dict.fromkeys(included_profiles or []) if name not in profile_names
+        ]
+        if unknown_inclusions:
+            print("✗ Unknown profile selection(s): " + ", ".join(unknown_inclusions))
+            return False
+
         excluded = list(dict.fromkeys(excluded_profiles or []))
         unknown_exclusions = [name for name in excluded if name not in profile_names]
         if unknown_exclusions:
@@ -137,9 +155,12 @@ class CredentialManager:
             return False
 
         excluded_set = set(excluded)
-        candidate_names = [name for name in profile_names if name not in excluded_set]
+        candidate_names = [
+            name for name in profile_names
+            if (included is None or name in included) and name not in excluded_set
+        ]
         if not candidate_names:
-            print("✗ No profiles remain after applying exclusions")
+            print("✗ No profiles remain after applying selection and exclusions")
             return False
 
         # Profiles with no 1Password item are skipped rather than attempted.
